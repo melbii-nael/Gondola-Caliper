@@ -4,6 +4,8 @@ const ctx = canvas.getContext("2d");
 const scoreEl = document.getElementById("scoreValue");
 const roundEl = document.getElementById("roundValue");
 const specEl = document.getElementById("specValue");
+const energyEl = document.getElementById("energyValue");
+const energyBarEl = document.getElementById("energyBar");
 const readingEl = document.getElementById("readingValue");
 const statusBanner = document.getElementById("statusBanner");
 
@@ -23,10 +25,15 @@ const BEAM_H = 44;
 const MAX_SCALE_MM = 220;
 const MIN_GAP_MM = 2;
 
+const MAX_ENERGY = 100;
+const ENERGY_COST_PER_MM = 0.25;
+const CORRECT_ENERGY_BONUS = 15;
+
 const state = {
   phase: "idle", // idle | playing | checked | finished
   round: 0,
   score: 0,
+  energy: MAX_ENERGY,
   sheave: null,
   leftJawMm: 46,
   rightJawMm: 166,
@@ -40,23 +47,37 @@ const state = {
 };
 
 function moveJaw(side, targetMm) {
+  if (state.energy <= 0) {
+    state.limitHitSide = side;
+    state.limitHitUntil = performance.now() + 260;
+    setBanner("No adjustment <strong>energy</strong> left! Sort this part using <strong>Accept Part</strong> or <strong>Reject Part</strong>.", "error");
+    return;
+  }
   const snapped = Math.round(targetMm * 2) / 2;
   if (side === "left") {
     const maxLeft = state.rightJawMm - MIN_GAP_MM;
     const clamped = Math.max(0, Math.min(maxLeft, snapped));
+    const delta = Math.abs(clamped - state.leftJawMm);
     if (clamped !== snapped) {
       state.limitHitSide = "left";
       state.limitHitUntil = performance.now() + 260;
     }
-    state.leftJawMm = clamped;
+    if (delta > 0) {
+      state.leftJawMm = clamped;
+      state.energy = Math.max(0, state.energy - delta * ENERGY_COST_PER_MM);
+    }
   } else if (side === "right") {
     const minRight = state.leftJawMm + MIN_GAP_MM;
     const clamped = Math.min(MAX_SCALE_MM, Math.max(minRight, snapped));
+    const delta = Math.abs(clamped - state.rightJawMm);
     if (clamped !== snapped) {
       state.limitHitSide = "right";
       state.limitHitUntil = performance.now() + 260;
     }
-    state.rightJawMm = clamped;
+    if (delta > 0) {
+      state.rightJawMm = clamped;
+      state.energy = Math.max(0, state.energy - delta * ENERGY_COST_PER_MM);
+    }
   }
 }
 
@@ -123,6 +144,14 @@ function updateHUD() {
     ? `${state.sheave.targetMm.toFixed(1)} ±${state.sheave.toleranceMm.toFixed(1)} mm`
     : "—";
 
+  const energyRounded = Math.round(state.energy);
+  const energyPct = Math.max(0, Math.min(100, (state.energy / MAX_ENERGY) * 100));
+  energyEl.textContent = `${energyRounded}`;
+  energyBarEl.style.width = `${energyPct}%`;
+  const levelClass = energyPct <= 15 ? "empty" : energyPct <= 45 ? "low" : "";
+  energyEl.className = "hud-value energy" + (levelClass ? ` ${levelClass}` : "");
+  energyBarEl.className = "energy-bar-fill" + (levelClass ? ` ${levelClass}` : "");
+
   startBtn.disabled = state.phase === "playing" || state.phase === "checked";
   acceptBtn.disabled = state.phase !== "playing";
   rejectBtn.disabled = state.phase !== "playing";
@@ -139,6 +168,7 @@ function resetJawsAroundSheave(sheave) {
 function startGame() {
   state.score = 0;
   state.round = 1;
+  state.energy = MAX_ENERGY;
   state.phase = "playing";
   state.lastCheck = null;
   state.sheave = createSheave();
@@ -181,6 +211,9 @@ function sortPart(playerAccepted) {
 
   const points = correctSort ? 100 : 0;
   state.score += points;
+  if (correctSort) {
+    state.energy = Math.min(MAX_ENERGY, state.energy + CORRECT_ENERGY_BONUS);
+  }
   state.phase = "checked";
   state.lastCheck = {
     error: actualError,
@@ -214,6 +247,7 @@ function resetGame() {
   state.phase = "idle";
   state.round = 0;
   state.score = 0;
+  state.energy = MAX_ENERGY;
   state.sheave = null;
   state.leftJawMm = 46;
   state.rightJawMm = 166;
