@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Cable Sheave Caliper</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <header class="game-header">
+      <div class="title-group">
+        <h1>Cable Sheave Caliper</h1>
+        <p class="subtitle">Precision Gondola Pulley Inspection</p>
+      </div>
+      <div class="hud">
+        <div class="hud-item">
+          <span class="hud-label">Score</span>
+          <span class="hud-value" id="scoreValue">0</span>
+        </div>
+        <div class="hud-item">
+          <span class="hud-label">Round</span>
+          <span class="hud-value" id="roundValue">0 / 5</span>
+        </div>
+        <div class="hud-item">
+          <span class="hud-label">Reading</span>
+          <span class="hud-value readout" id="readingValue">0.0 mm</span>
+        </div>
+      </div>
+    </header>
+
+    <main class="stage-card">
+      <div class="status-banner" id="statusBanner">
+        Press <strong>Start Game</strong> to inspect a cable sheave.
+      </div>
+
+      <div class="canvas-wrapper">
+        <canvas id="gameCanvas" width="900" height="500"></canvas>
+      </div>
+
+      <div class="controls-bar">
+        <div class="btn-group">
+          <button id="startBtn" class="btn btn-primary">Start Game</button>
+          <button id="checkBtn" class="btn btn-accent" disabled>Check Reading</button>
+          <button id="nextBtn" class="btn btn-secondary" disabled>Next Sheave</button>
+          <button id="resetBtn" class="btn btn-outline">Reset</button>
+        </div>
+        <div class="hint-text">
+          Drag the movable caliper jaw or use <code>←</code> / <code>→</code> keys (hold <code>Shift</code> for fine step)
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <script src="game.js"></script>
+</body>
+</html>

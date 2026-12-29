@@ -1,0 +1,674 @@
+const canvas = document.getElementById("gameCanvas");
+const ctx = canvas.getContext("2d");
+
+const scoreEl = document.getElementById("scoreValue");
+const roundEl = document.getElementById("roundValue");
+const readingEl = document.getElementById("readingValue");
+const statusBanner = document.getElementById("statusBanner");
+
+const startBtn = document.getElementById("startBtn");
+const checkBtn = document.getElementById("checkBtn");
+const nextBtn = document.getElementById("nextBtn");
+const resetBtn = document.getElementById("resetBtn");
+
+const TOTAL_ROUNDS = 5;
+const PIXELS_PER_MM = 2.6;
+const TOLERANCE_MM = 2.5;
+
+const CALIPER_Y = 235;
+const FIXED_JAW_X = 280;
+const MAX_JAW_MM = 180;
+
+const state = {
+  phase: "idle", // idle | playing | checked | finished
+  round: 0,
+  score: 0,
+  sheave: null,
+  jawMm: 120,
+  dragging: false,
+  dragOffsetX: 0,
+  lastCheck: null,
+  sheaveAngle: 0,
+  gondolaT: 0.25,
+};
+
+function createSheave() {
+  const outerMm = Math.round(70 + Math.random() * 85); // 70 - 155 mm
+  const grooveDepthMm = Math.round(8 + Math.random() * 6);
+  return {
+    outerMm,
+    outerPx: outerMm * PIXELS_PER_MM,
+    grooveDepthPx: grooveDepthMm * PIXELS_PER_MM,
+    centerX: FIXED_JAW_X + (outerMm * PIXELS_PER_MM) / 2,
+    centerY: 265,
+    spokes: 5 + Math.floor(Math.random() * 2),
+  };
+}
+
+function setBanner(html, type = "") {
+  statusBanner.className = "status-banner" + (type ? ` ${type}` : "");
+  statusBanner.innerHTML = html;
+}
+
+function updateHUD() {
+  scoreEl.textContent = state.score;
+  roundEl.textContent = `${state.round} / ${TOTAL_ROUNDS}`;
+  readingEl.textContent = `${state.jawMm.toFixed(1)} mm`;
+
+  startBtn.disabled = state.phase === "playing" || state.phase === "checked";
+  checkBtn.disabled = state.phase !== "playing";
+  nextBtn.disabled = state.phase !== "checked";
+}
+
+function startGame() {
+  state.score = 0;
+  state.round = 1;
+  state.phase = "playing";
+  state.lastCheck = null;
+  state.sheave = createSheave();
+  state.jawMm = Math.min(MAX_JAW_MM, Math.max(20, state.sheave.outerMm + 28));
+  setBanner(
+    `Round <strong>${state.round}</strong>: Close the caliper jaws snugly around the cable sheave outer rim, then click <strong>Check Reading</strong>.`
+  );
+  updateHUD();
+}
+
+function nextRound() {
+  if (state.round >= TOTAL_ROUNDS) {
+    state.phase = "finished";
+    setBanner(
+      `Inspection complete! Final score: <strong>${state.score}</strong> / ${TOTAL_ROUNDS * 100}. Press <strong>Start Game</strong> to play again.`,
+      "success"
+    );
+    updateHUD();
+    return;
+  }
+
+  state.round += 1;
+  state.phase = "playing";
+  state.lastCheck = null;
+  state.sheave = createSheave();
+  state.jawMm = Math.min(MAX_JAW_MM, Math.max(20, state.sheave.outerMm + (Math.random() > 0.5 ? 26 : -22)));
+  setBanner(
+    `Round <strong>${state.round}</strong>: Measure the outer diameter of this cable sheave and click <strong>Check Reading</strong>.`
+  );
+  updateHUD();
+}
+
+function checkReading() {
+  if (state.phase !== "playing" || !state.sheave) return;
+  const error = Math.abs(state.jawMm - state.sheave.outerMm);
+  const exact = error <= 0.8;
+  const passed = error <= TOLERANCE_MM;
+
+  let points = 0;
+  if (exact) points = 100;
+  else if (passed) points = 70;
+  else if (error <= 6) points = 30;
+
+  state.score += points;
+  state.phase = "checked";
+  state.lastCheck = { error, exact, passed, points };
+
+  if (exact) {
+    setBanner(
+      `Exact measurement! Reading: <strong>${state.jawMm.toFixed(1)} mm</strong> (Actual: <strong>${state.sheave.outerMm.toFixed(1)} mm</strong>) — <strong>+${points} pts</strong>.`,
+      "success"
+    );
+  } else if (passed) {
+    setBanner(
+      `Within tolerance (±${TOLERANCE_MM} mm). Reading: <strong>${state.jawMm.toFixed(1)} mm</strong> (Actual: <strong>${state.sheave.outerMm.toFixed(1)} mm</strong>) — <strong>+${points} pts</strong>.`,
+      "success"
+    );
+  } else {
+    setBanner(
+      `Out of spec (off by ${error.toFixed(1)} mm). Reading: <strong>${state.jawMm.toFixed(1)} mm</strong> (Actual: <strong>${state.sheave.outerMm.toFixed(1)} mm</strong>) — <strong>+${points} pts</strong>.`,
+      "error"
+    );
+  }
+
+  nextBtn.textContent = state.round >= TOTAL_ROUNDS ? "Finish" : "Next Sheave";
+  updateHUD();
+}
+
+function resetGame() {
+  state.phase = "idle";
+  state.round = 0;
+  state.score = 0;
+  state.sheave = null;
+  state.jawMm = 120;
+  state.lastCheck = null;
+  nextBtn.textContent = "Next Sheave";
+  setBanner('Press <strong>Start Game</strong> to inspect a cable sheave.');
+  updateHUD();
+}
+
+function getCanvasPoint(evt) {
+  const rect = canvas.getBoundingClientRect();
+  const scaleX = canvas.width / rect.width;
+  const scaleY = canvas.height / rect.height;
+  return {
+    x: (evt.clientX - rect.left) * scaleX,
+    y: (evt.clientY - rect.top) * scaleY,
+  };
+}
+
+function movableJawX() {
+  return FIXED_JAW_X + state.jawMm * PIXELS_PER_MM;
+}
+
+canvas.addEventListener("pointerdown", (evt) => {
+  if (state.phase !== "playing") return;
+  const pt = getCanvasPoint(evt);
+  const jx = movableJawX();
+  if (pt.x >= jx - 18 && pt.x <= jx + 88 && pt.y >= CALIPER_Y - 110 && pt.y <= CALIPER_Y + 120) {
+    state.dragging = true;
+    state.dragOffsetX = pt.x - jx;
+    canvas.setPointerCapture(evt.pointerId);
+    canvas.style.cursor = "grabbing";
+  }
+});
+
+canvas.addEventListener("pointermove", (evt) => {
+  const pt = getCanvasPoint(evt);
+  const jx = movableJawX();
+
+  if (state.dragging) {
+    const newX = pt.x - state.dragOffsetX;
+    const rawMm = (newX - FIXED_JAW_X) / PIXELS_PER_MM;
+    state.jawMm = Math.max(0, Math.min(MAX_JAW_MM, Math.round(rawMm * 2) / 2));
+    updateHUD();
+    return;
+  }
+
+  if (
+    state.phase === "playing" &&
+    pt.x >= jx - 18 &&
+    pt.x <= jx + 88 &&
+    pt.y >= CALIPER_Y - 110 &&
+    pt.y <= CALIPER_Y + 120
+  ) {
+    canvas.style.cursor = "grab";
+  } else {
+    canvas.style.cursor = "default";
+  }
+});
+
+function stopDrag(evt) {
+  if (!state.dragging) return;
+  state.dragging = false;
+  canvas.style.cursor = "default";
+  try {
+    canvas.releasePointerCapture(evt.pointerId);
+  } catch (_) { }
+}
+
+canvas.addEventListener("pointerup", stopDrag);
+canvas.addEventListener("pointercancel", stopDrag);
+
+window.addEventListener("keydown", (evt) => {
+  if (state.phase !== "playing") return;
+  const step = evt.shiftKey ? 0.5 : 2;
+  if (evt.key === "ArrowRight") {
+    state.jawMm = Math.min(MAX_JAW_MM, state.jawMm + step);
+    updateHUD();
+    evt.preventDefault();
+  } else if (evt.key === "ArrowLeft") {
+    state.jawMm = Math.max(0, state.jawMm - step);
+    updateHUD();
+    evt.preventDefault();
+  } else if (evt.key === "Enter") {
+    checkReading();
+  }
+});
+
+startBtn.addEventListener("click", startGame);
+checkBtn.addEventListener("click", checkReading);
+nextBtn.addEventListener("click", nextRound);
+resetBtn.addEventListener("click", resetGame);
+
+  function drawMountainTramwayBackground() {
+    const w = canvas.width;
+    const h = canvas.height;
+
+      // Alpine twilight sky gradient
+      const skyGrad = ctx.createLinearGradient(0, 0, 0, h);
+      skyGrad.addColorStop(0, "#0b192c");
+      skyGrad.addColorStop(0.55, "#1d3557");
+      skyGrad.addColorStop(1, "#334155");
+      ctx.fillStyle = skyGrad;
+      ctx.fillRect(0, 0, w, h);
+
+      // Subtle distant stars
+      ctx.fillStyle = "rgba(241, 245, 249, 0.55)";
+      const stars = [
+        [65, 42], [140, 28], [230, 58], [340, 30], [450, 48],
+        [560, 24], [690, 52], [780, 32], [855, 66], [190, 95],
+      ];
+      for (const [sx, sy] of stars) {
+        ctx.beginPath();
+        ctx.arc(sx, sy, 1.3, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Far mountain range
+      ctx.fillStyle = "#1e293b";
+      ctx.beginPath();
+      ctx.moveTo(0, h);
+      ctx.lineTo(0, 320);
+      ctx.lineTo(130, 210);
+      ctx.lineTo(250, 285);
+      ctx.lineTo(410, 175);
+      ctx.lineTo(540, 260);
+      ctx.lineTo(680, 155);
+      ctx.lineTo(820, 240);
+      ctx.lineTo(w, 190);
+      ctx.lineTo(w, h);
+      ctx.closePath();
+      ctx.fill();
+
+      // Snow caps on far peaks
+      ctx.fillStyle = "rgba(226, 232, 240, 0.22)";
+      const peaks = [
+        [130, 210, 92, 244, 168, 244],
+        [410, 175, 355, 215, 458, 215],
+        [680, 155, 625, 198, 732, 198],
+      ];
+      for (const [px, py, lx, ly, rx, ry] of peaks) {
+        ctx.beginPath();
+        ctx.moveTo(px, py);
+        ctx.lineTo(lx, ly);
+        ctx.lineTo(rx, ry);
+        ctx.closePath();
+        ctx.fill();
+      }
+
+      // Mid-ground mountain slope (low left -> high right)
+      ctx.fillStyle = "#0f172a";
+      ctx.beginPath();
+      ctx.moveTo(0, h);
+      ctx.lineTo(0, 395);
+      ctx.lineTo(220, 365);
+      ctx.lineTo(460, 325);
+      ctx.lineTo(710, 265);
+      ctx.lineTo(w, 225);
+      ctx.lineTo(w, h);
+      ctx.closePath();
+      ctx.fill();
+
+      // Tramway key points (left station -> tower 1 -> tower 2 -> right summit station)
+      const pLeft = { x: 95, y: 382 };
+      const t1Top = { x: 295, y: 292 };
+      const t2Top = { x: 585, y: 222 };
+      const pRight = { x: 805, y: 175 };
+
+      // Helper to draw a simple lattice tramway tower
+      function drawTower(topX, topY, baseY) {
+        const halfTop = 8;
+        const halfBase = 24;
+
+        ctx.strokeStyle = "#64748b";
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.moveTo(topX - halfTop, topY);
+        ctx.lineTo(topX - halfBase, baseY);
+        ctx.moveTo(topX + halfTop, topY);
+        ctx.lineTo(topX + halfBase, baseY);
+        ctx.stroke();
+
+        // Cross-bracing
+        ctx.lineWidth = 1.4;
+        const steps = 4;
+        for (let i = 0; i < steps; i++) {
+          const f1 = i / steps;
+          const f2 = (i + 1) / steps;
+          const y1 = topY + (baseY - topY) * f1;
+          const y2 = topY + (baseY - topY) * f2;
+          const h1 = halfTop + (halfBase - halfTop) * f1;
+          const h2 = halfTop + (halfBase - halfTop) * f2;
+          ctx.beginPath();
+          ctx.moveTo(topX - h1, y1);
+          ctx.lineTo(topX + h2, y2);
+          ctx.moveTo(topX + h1, y1);
+          ctx.lineTo(topX - h2, y2);
+          ctx.stroke();
+        }
+
+        // Cross-arm at top
+        ctx.strokeStyle = "#94a3b8";
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(topX - 20, topY);
+        ctx.lineTo(topX + 20, topY);
+        ctx.stroke();
+      }
+
+        // Helper to draw a station platform
+        function drawPlatform(x, y, width, isRight) {
+          ctx.fillStyle = "#334155";
+          ctx.fillRect(x, y, width, 12);
+          ctx.fillStyle = "#475569";
+          ctx.fillRect(x + 8, y + 12, 8, 55);
+          ctx.fillRect(x + width - 16, y + 12, 8, 55);
+
+          // Simple shelter roof
+          ctx.fillStyle = "#1e293b";
+          ctx.strokeStyle = "#94a3b8";
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.moveTo(x - 6, y - 34);
+          ctx.lineTo(x + width + 6, y - 34);
+          ctx.lineTo(x + width, y - 44);
+          ctx.lineTo(x, y - 44);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+
+          // Support pillars
+          ctx.fillStyle = "#64748b";
+          ctx.fillRect(x + 10, y - 34, 4, 34);
+          ctx.fillRect(x + width - 14, y - 34, 4, 34);
+
+          // Amber beacon light
+          ctx.fillStyle = "#f59e0b";
+          ctx.beginPath();
+          ctx.arc(isRight ? x + 8 : x + width - 8, y - 38, 3, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        drawTower(t1Top.x, t1Top.y, 415);
+        drawTower(t2Top.x, t2Top.y, 355);
+
+        drawPlatform(22, pLeft.y + 8, 86, false);
+        drawPlatform(790, pRight.y + 12, 88, true);
+
+        // Main track cable (3 quadratic spans for slight sag)
+        ctx.strokeStyle = "#cbd5e1";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(pLeft.x, pLeft.y);
+        ctx.quadraticCurveTo((pLeft.x + t1Top.x) / 2, (pLeft.y + t1Top.y) / 2 + 12, t1Top.x, t1Top.y);
+        ctx.quadraticCurveTo((t1Top.x + t2Top.x) / 2, (t1Top.y + t2Top.y) / 2 + 14, t2Top.x, t2Top.y);
+        ctx.quadraticCurveTo((t2Top.x + pRight.x) / 2, (t2Top.y + pRight.y) / 2 + 10, pRight.x, pRight.y);
+        ctx.stroke();
+
+        // Secondary haul cable slightly below
+        ctx.strokeStyle = "rgba(148, 163, 184, 0.7)";
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.moveTo(pLeft.x, pLeft.y + 6);
+        ctx.quadraticCurveTo((pLeft.x + t1Top.x) / 2, (pLeft.y + t1Top.y) / 2 + 19, t1Top.x, t1Top.y + 6);
+        ctx.quadraticCurveTo((t1Top.x + t2Top.x) / 2, (t1Top.y + t2Top.y) / 2 + 21, t2Top.x, t2Top.y + 6);
+        ctx.quadraticCurveTo((t2Top.x + pRight.x) / 2, (t2Top.y + pRight.y) / 2 + 17, pRight.x, pRight.y + 6);
+        ctx.stroke();
+
+        // Small animated gondola cabin along the cable
+        state.gondolaT = (state.gondolaT + 0.0007) % 1;
+        const gx = pLeft.x + (pRight.x - pLeft.x) * state.gondolaT;
+        const gy = pLeft.y + (pRight.y - pLeft.y) * state.gondolaT + Math.sin(state.gondolaT * Math.PI * 3) * 5;
+
+        ctx.save();
+        ctx.translate(gx, gy);
+        // Hanger arm
+        ctx.strokeStyle = "#e2e8f0";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.lineTo(0, 14);
+        ctx.stroke();
+        // Cabin body
+        ctx.fillStyle = "#f59e0b";
+        ctx.strokeStyle = "#0f172a";
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.roundRect(-12, 14, 24, 15, 4);
+        ctx.fill();
+        ctx.stroke();
+        // Cabin window
+        ctx.fillStyle = "#bae6fd";
+        ctx.fillRect(-8, 17, 16, 6);
+        ctx.restore();
+
+        // Subtle dark tint so the foreground caliper & sheave stay crisp
+        ctx.fillStyle = "rgba(11, 18, 32, 0.35)";
+        ctx.fillRect(0, 0, w, h);
+      }
+
+      function drawSheave(sheave) {
+        const { centerX, centerY, outerPx, grooveDepthPx, spokes } = sheave;
+        const outerR = outerPx / 2;
+        const grooveR = outerR - grooveDepthPx * 0.45;
+        const hubR = outerR * 0.24;
+
+        ctx.save();
+        ctx.translate(centerX, centerY);
+
+        // Subtle drop shadow
+        ctx.beginPath();
+        ctx.arc(0, 8, outerR, 0, Math.PI * 2);
+        ctx.fillStyle = "rgba(0, 0, 0, 0.45)";
+        ctx.fill();
+
+        ctx.rotate(state.sheaveAngle);
+
+        // Outer machined steel rim
+        const rimGrad = ctx.createRadialGradient(-outerR * 0.25, -outerR * 0.25, hubR, 0, 0, outerR);
+        rimGrad.addColorStop(0, "#cbd5e1");
+        rimGrad.addColorStop(0.55, "#64748b");
+        rimGrad.addColorStop(0.88, "#334155");
+        rimGrad.addColorStop(1, "#94a3b8");
+
+        ctx.beginPath();
+        ctx.arc(0, 0, outerR, 0, Math.PI * 2);
+        ctx.fillStyle = rimGrad;
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = "#e2e8f0";
+        ctx.stroke();
+
+        // Cable groove ring
+        ctx.beginPath();
+        ctx.arc(0, 0, grooveR, 0, Math.PI * 2);
+        ctx.fillStyle = "#1e293b";
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = "#0f172a";
+        ctx.stroke();
+
+        // Cutout web / spokes
+        const innerWebR = grooveR - 10;
+        ctx.beginPath();
+        ctx.arc(0, 0, innerWebR, 0, Math.PI * 2);
+        ctx.fillStyle = "#0f172a";
+        ctx.fill();
+
+        for (let i = 0; i < spokes; i++) {
+          const a = (Math.PI * 2 * i) / spokes;
+          ctx.save();
+          ctx.rotate(a);
+          ctx.fillStyle = "#475569";
+          ctx.fillRect(-10, hubR - 4, 20, innerWebR - hubR + 6);
+          ctx.strokeStyle = "#94a3b8";
+          ctx.lineWidth = 1;
+          ctx.strokeRect(-10, hubR - 4, 20, innerWebR - hubR + 6);
+          ctx.restore();
+        }
+
+        // Center hub
+        ctx.beginPath();
+        ctx.arc(0, 0, hubR, 0, Math.PI * 2);
+        ctx.fillStyle = "#64748b";
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = "#cbd5e1";
+        ctx.stroke();
+
+        // Axle bore
+        ctx.beginPath();
+        ctx.arc(0, 0, hubR * 0.48, 0, Math.PI * 2);
+        ctx.fillStyle = "#0b1220";
+        ctx.fill();
+        ctx.strokeStyle = "#f59e0b";
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+
+        ctx.restore();
+
+        // Reference guide line down the left edge
+        if (state.phase === "checked") {
+          const rightEdge = centerX + outerR;
+          ctx.save();
+          ctx.setLineDash([6, 4]);
+          ctx.strokeStyle = state.lastCheck.passed ? "#22c55e" : "#ef4444";
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(FIXED_JAW_X, 95);
+          ctx.lineTo(FIXED_JAW_X, 420);
+          ctx.moveTo(rightEdge, 95);
+          ctx.lineTo(rightEdge, 420);
+          ctx.stroke();
+          ctx.restore();
+        }
+      }
+
+      function drawCaliper() {
+        const beamX = FIXED_JAW_X - 42;
+        const beamY = 82;
+        const beamW = MAX_JAW_MM * PIXELS_PER_MM + 135;
+        const beamH = 44;
+        const jx = movableJawX();
+
+        // Main horizontal ruler beam
+        const beamGrad = ctx.createLinearGradient(beamX, beamY, beamX, beamY + beamH);
+        beamGrad.addColorStop(0, "#e2e8f0");
+        beamGrad.addColorStop(0.5, "#cbd5e1");
+        beamGrad.addColorStop(1, "#94a3b8");
+
+        ctx.fillStyle = beamGrad;
+        ctx.strokeStyle = "#475569";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.roundRect(beamX, beamY, beamW, beamH, 5);
+        ctx.fill();
+        ctx.stroke();
+
+        // Ruler ticks (every 5 mm, labeled every 20 mm)
+        ctx.fillStyle = "#0f172a";
+        ctx.strokeStyle = "#0f172a";
+        ctx.font = "11px monospace";
+        ctx.textAlign = "center";
+        for (let mm = 0; mm <= MAX_JAW_MM; mm += 5) {
+          const tx = FIXED_JAW_X + mm * PIXELS_PER_MM;
+          const isMajor = mm % 20 === 0;
+          const isMid = mm % 10 === 0;
+          const tickH = isMajor ? 16 : isMid ? 11 : 7;
+          ctx.lineWidth = isMajor ? 1.6 : 1;
+          ctx.beginPath();
+          ctx.moveTo(tx, beamY + beamH);
+          ctx.lineTo(tx, beamY + beamH - tickH);
+          ctx.stroke();
+
+          if (isMajor) {
+            ctx.fillText(String(mm), tx, beamY + 20);
+          }
+        }
+
+        // Fixed left jaw
+        ctx.fillStyle = "#cbd5e1";
+        ctx.strokeStyle = "#334155";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(FIXED_JAW_X, beamY + beamH);
+        ctx.lineTo(FIXED_JAW_X, 395);
+        ctx.lineTo(FIXED_JAW_X - 18, 365);
+        ctx.lineTo(FIXED_JAW_X - 36, 155);
+        ctx.lineTo(FIXED_JAW_X - 36, beamY + beamH);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Movable right jaw
+        ctx.fillStyle = "#e2e8f0";
+        ctx.strokeStyle = state.dragging ? "#38bdf8" : "#334155";
+        ctx.lineWidth = state.dragging ? 2.5 : 2;
+        ctx.beginPath();
+        ctx.moveTo(jx, beamY + beamH);
+        ctx.lineTo(jx, 395);
+        ctx.lineTo(jx + 18, 365);
+        ctx.lineTo(jx + 36, 155);
+        ctx.lineTo(jx + 36, beamY + beamH);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+
+        // Slider housing & digital readout screen
+        const housingX = jx - 4;
+        const housingY = beamY - 12;
+        const housingW = 104;
+        const housingH = beamH + 24;
+
+        ctx.fillStyle = "#1e293b";
+        ctx.strokeStyle = state.dragging ? "#f59e0b" : "#64748b";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.roundRect(housingX, housingY, housingW, housingH, 8);
+        ctx.fill();
+        ctx.stroke();
+
+        // LCD readout
+        ctx.fillStyle = "#0b1220";
+        ctx.beginPath();
+        ctx.roundRect(housingX + 8, housingY + 12, housingW - 16, 30, 4);
+        ctx.fill();
+        ctx.strokeStyle = "#334155";
+        ctx.lineWidth = 1;
+        ctx.stroke();
+
+        ctx.fillStyle = "#38bdf8";
+        ctx.font = "bold 14px monospace";
+        ctx.textAlign = "right";
+        ctx.fillText(`${state.jawMm.toFixed(1)}`, housingX + housingW - 14, housingY + 32);
+
+        // Thumb wheel grip
+        ctx.fillStyle = "#f59e0b";
+        ctx.beginPath();
+        ctx.roundRect(housingX + 34, housingY + housingH - 12, 36, 8, 3);
+        ctx.fill();
+
+        // Label
+        ctx.fillStyle = "#94a3b8";
+        ctx.font = "11px sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillText("DRAG JAW", housingX + housingW / 2, housingY - 8);
+      }
+
+      function drawIdleMessage() {
+        ctx.save();
+        ctx.fillStyle = "#cbd5e1";
+        ctx.font = "bold 22px sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillText("Ready for Gondola Sheave Inspection", canvas.width / 2, 275);
+        ctx.fillStyle = "#94a3b8";
+        ctx.font = "14px sans-serif";
+        ctx.fillText("Click 'Start Game' below to load a cable sheave onto the workbench.", canvas.width / 2, 305);
+        ctx.restore();
+      }
+
+      function render() {
+        drawMountainTramwayBackground();
+
+        if (state.sheave) {
+          if (state.phase === "playing") {
+            state.sheaveAngle += 0.002;
+          }
+          drawSheave(state.sheave);
+        } else {
+          drawIdleMessage();
+        }
+
+        drawCaliper();
+        requestAnimationFrame(render);
+      }
+
+      updateHUD();
+      render();
