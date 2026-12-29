@@ -2,6 +2,8 @@ const canvas = document.getElementById("gameCanvas");
 const ctx = canvas.getContext("2d");
 
 const scoreEl = document.getElementById("scoreValue");
+const mistakesEl = document.getElementById("mistakesValue");
+const accuracyEl = document.getElementById("accuracyValue");
 const roundEl = document.getElementById("roundValue");
 const specEl = document.getElementById("specValue");
 const energyEl = document.getElementById("energyValue");
@@ -63,6 +65,8 @@ const state = {
   level: "training",
   round: 0,
   score: 0,
+  correctCount: 0,
+  mistakes: 0,
   energy: 150,
   sheave: null,
   leftJawMm: 46,
@@ -167,8 +171,17 @@ function setBanner(html, type = "") {
   statusBanner.innerHTML = html;
 }
 
+function accuracyPercent() {
+  const total = state.correctCount + state.mistakes;
+  if (total === 0) return null;
+  return Math.round((state.correctCount / total) * 100);
+}
+
 function updateHUD() {
   scoreEl.textContent = state.score;
+  mistakesEl.textContent = state.mistakes;
+  const acc = accuracyPercent();
+  accuracyEl.textContent = acc === null ? "—" : `${acc}%`;
   roundEl.textContent = `${state.round} / ${TOTAL_ROUNDS}`;
   readingEl.textContent = `${currentMeasurementMm().toFixed(1)} mm`;
   specEl.textContent = state.sheave
@@ -201,6 +214,8 @@ function startGame() {
   state.level = levelSelect ? levelSelect.value : "training";
   const lvl = currentLevel();
   state.score = 0;
+  state.correctCount = 0;
+  state.mistakes = 0;
   state.round = 1;
   state.energy = lvl.maxEnergy;
   state.phase = "playing";
@@ -216,8 +231,9 @@ function startGame() {
 function nextRound() {
   if (state.round >= TOTAL_ROUNDS) {
     state.phase = "finished";
+    const acc = accuracyPercent();
     setBanner(
-      `Inspection complete! Final score: <strong>${state.score}</strong> / ${TOTAL_ROUNDS * 100}. Press <strong>Start Game</strong> to play again.`,
+      `Inspection complete! Score: <strong>${state.score}</strong> / ${TOTAL_ROUNDS * 100} | Mistakes: <strong>${state.mistakes}</strong> | Accuracy: <strong>${acc === null ? "—" : `${acc}%`}</strong>. Press <strong>Start Game</strong> to play again.`,
       "success"
     );
     updateHUD();
@@ -246,7 +262,10 @@ function sortPart(playerAccepted) {
   const points = correctSort ? 100 : 0;
   state.score += points;
   if (correctSort) {
+    state.correctCount += 1;
     state.energy = Math.min(currentLevel().maxEnergy, state.energy + CORRECT_ENERGY_BONUS);
+  } else {
+    state.mistakes += 1;
   }
   state.phase = "checked";
   state.lastCheck = {
@@ -281,6 +300,8 @@ function resetGame() {
   state.phase = "idle";
   state.round = 0;
   state.score = 0;
+  state.correctCount = 0;
+  state.mistakes = 0;
   state.energy = currentLevel().maxEnergy;
   state.sheave = null;
   state.leftJawMm = 46;
