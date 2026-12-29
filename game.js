@@ -33,7 +33,30 @@ const state = {
   lastCheck: null,
   sheaveAngle: 0,
   gondolaT: 0.25,
+  limitHitSide: null,
+  limitHitUntil: 0,
 };
+
+function moveJaw(side, targetMm) {
+  const snapped = Math.round(targetMm * 2) / 2;
+  if (side === "left") {
+    const maxLeft = state.rightJawMm - MIN_GAP_MM;
+    const clamped = Math.max(0, Math.min(maxLeft, snapped));
+    if (clamped !== snapped) {
+      state.limitHitSide = "left";
+      state.limitHitUntil = performance.now() + 260;
+    }
+    state.leftJawMm = clamped;
+  } else if (side === "right") {
+    const minRight = state.leftJawMm + MIN_GAP_MM;
+    const clamped = Math.min(MAX_SCALE_MM, Math.max(minRight, snapped));
+    if (clamped !== snapped) {
+      state.limitHitSide = "right";
+      state.limitHitUntil = performance.now() + 260;
+    }
+    state.rightJawMm = clamped;
+  }
+}
 
 function currentMeasurementMm() {
   return Math.max(0, state.rightJawMm - state.leftJawMm);
@@ -199,6 +222,15 @@ canvas.addEventListener("pointerdown", (evt) => {
     state.dragOffsetX = pt.x - currentX;
     canvas.setPointerCapture(evt.pointerId);
     canvas.style.cursor = "grabbing";
+    return;
+  }
+
+  // Click directly on the measurement scale beam to move the nearest jaw
+  if (pt.y >= BEAM_Y && pt.y <= BEAM_Y + BEAM_H && pt.x >= BEAM_ORIGIN_X && pt.x <= jawX(MAX_SCALE_MM)) {
+    const clickedMm = (pt.x - BEAM_ORIGIN_X) / PIXELS_PER_MM;
+    const side = Math.abs(clickedMm - state.leftJawMm) <= Math.abs(clickedMm - state.rightJawMm) ? "left" : "right";
+    moveJaw(side, clickedMm);
+    updateHUD();
   }
 });
 
@@ -207,18 +239,31 @@ canvas.addEventListener("pointermove", (evt) => {
 
   if (state.activeJaw) {
     const newX = pt.x - state.dragOffsetX;
-    const rawMm = Math.round(((newX - BEAM_ORIGIN_X) / PIXELS_PER_MM) * 2) / 2;
-    if (state.activeJaw === "left") {
-      state.leftJawMm = Math.max(0, Math.min(state.rightJawMm - MIN_GAP_MM, rawMm));
-    } else {
-      state.rightJawMm = Math.min(MAX_SCALE_MM, Math.max(state.leftJawMm + MIN_GAP_MM, rawMm));
-    }
+    moveJaw(state.activeJaw, (newX - BEAM_ORIGIN_X) / PIXELS_PER_MM);
     updateHUD();
     return;
   }
 
   canvas.style.cursor = state.phase === "playing" && hitTestJaw(pt) ? "grab" : "default";
 });
+
+canvas.addEventListener(
+  "wheel",
+  (evt) => {
+    if (state.phase !== "playing") return;
+    evt.preventDefault();
+    const pt = getCanvasPoint(evt);
+    const side =
+      hitTestJaw(pt) ||
+      (Math.abs(pt.x - jawX(state.leftJawMm)) <= Math.abs(pt.x - jawX(state.rightJawMm)) ? "left" : "right");
+    const step = evt.shiftKey ? 0.5 : 2;
+    const delta = evt.deltaY < 0 ? step : -step;
+    const base = side === "left" ? state.leftJawMm : state.rightJawMm;
+    moveJaw(side, base + delta);
+    updateHUD();
+  },
+  { passive: false }
+);
 
 function stopDrag(evt) {
   if (!state.activeJaw) return;
@@ -236,18 +281,18 @@ window.addEventListener("keydown", (evt) => {
   if (state.phase !== "playing") return;
   const step = evt.shiftKey ? 0.5 : 2;
   if (evt.key === "ArrowRight") {
-    state.rightJawMm = Math.min(MAX_SCALE_MM, state.rightJawMm + step);
+    moveJaw("right", state.rightJawMm + step);
     updateHUD();
     evt.preventDefault();
   } else if (evt.key === "ArrowLeft") {
-    state.rightJawMm = Math.max(state.leftJawMm + MIN_GAP_MM, state.rightJawMm - step);
+    moveJaw("right", state.rightJawMm - step);
     updateHUD();
     evt.preventDefault();
   } else if (evt.key === "d" || evt.key === "D") {
-    state.leftJawMm = Math.min(state.rightJawMm - MIN_GAP_MM, state.leftJawMm + step);
+    moveJaw("left", state.leftJawMm + step);
     updateHUD();
   } else if (evt.key === "a" || evt.key === "A") {
-    state.leftJawMm = Math.max(0, state.leftJawMm - step);
+    moveJaw("left", state.leftJawMm - step);
     updateHUD();
   } else if (evt.key === "Enter") {
     checkReading();
@@ -611,10 +656,12 @@ resetBtn.addEventListener("click", resetGame);
         }
 
         // Left adjustable jaw
+        const now = performance.now();
+        const leftLimitHit = state.limitHitSide === "left" && now < state.limitHitUntil;
         const leftActive = state.activeJaw === "left";
         ctx.fillStyle = "#cbd5e1";
-        ctx.strokeStyle = leftActive ? "#f59e0b" : "#334155";
-        ctx.lineWidth = leftActive ? 2.8 : 2;
+        ctx.strokeStyle = leftLimitHit ? "#ef4444" : leftActive ? "#f59e0b" : "#334155";
+        ctx.lineWidth = leftActive || leftLimitHit ? 2.8 : 2;
         ctx.beginPath();
         ctx.moveTo(lx, BEAM_Y + BEAM_H);
         ctx.lineTo(lx, 395);
@@ -627,22 +674,23 @@ resetBtn.addEventListener("click", resetGame);
 
         // Left jaw slider collar
         ctx.fillStyle = "#1e293b";
-        ctx.strokeStyle = leftActive ? "#f59e0b" : "#64748b";
+        ctx.strokeStyle = leftLimitHit ? "#ef4444" : leftActive ? "#f59e0b" : "#64748b";
         ctx.lineWidth = 2;
         ctx.beginPath();
         ctx.roundRect(lx - 34, BEAM_Y - 8, 38, BEAM_H + 16, 6);
         ctx.fill();
         ctx.stroke();
-        ctx.fillStyle = "#f59e0b";
+        ctx.fillStyle = leftLimitHit ? "#ef4444" : "#f59e0b";
         ctx.beginPath();
         ctx.roundRect(lx - 24, BEAM_Y - 14, 18, 6, 2);
         ctx.fill();
 
         // Right adjustable jaw
+        const rightLimitHit = state.limitHitSide === "right" && now < state.limitHitUntil;
         const rightActive = state.activeJaw === "right";
         ctx.fillStyle = "#e2e8f0";
-        ctx.strokeStyle = rightActive ? "#38bdf8" : "#334155";
-        ctx.lineWidth = rightActive ? 2.8 : 2;
+        ctx.strokeStyle = rightLimitHit ? "#ef4444" : rightActive ? "#38bdf8" : "#334155";
+        ctx.lineWidth = rightActive || rightLimitHit ? 2.8 : 2;
         ctx.beginPath();
         ctx.moveTo(rx, BEAM_Y + BEAM_H);
         ctx.lineTo(rx, 395);
@@ -655,13 +703,13 @@ resetBtn.addEventListener("click", resetGame);
 
         // Right jaw slider collar
         ctx.fillStyle = "#1e293b";
-        ctx.strokeStyle = rightActive ? "#38bdf8" : "#64748b";
+        ctx.strokeStyle = rightLimitHit ? "#ef4444" : rightActive ? "#38bdf8" : "#64748b";
         ctx.lineWidth = 2;
         ctx.beginPath();
         ctx.roundRect(rx - 4, BEAM_Y - 8, 38, BEAM_H + 16, 6);
         ctx.fill();
         ctx.stroke();
-        ctx.fillStyle = "#38bdf8";
+        ctx.fillStyle = rightLimitHit ? "#ef4444" : "#38bdf8";
         ctx.beginPath();
         ctx.roundRect(rx + 6, BEAM_Y - 14, 18, 6, 2);
         ctx.fill();
