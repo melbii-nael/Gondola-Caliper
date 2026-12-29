@@ -91,8 +91,8 @@ function currentLevel() {
 
 const GRAVITY_DIRS = [
   { key: "DOWN", label: "DOWN ↓", arrow: "↓", x: 0, y: 1 },
-  { key: "UP", label: "UP ↑", arrow: "↑", x: 0, y: -1 },
   { key: "LEFT", label: "LEFT ←", arrow: "←", x: -1, y: 0 },
+  { key: "UP", label: "UP ↑", arrow: "↑", x: 0, y: -1 },
   { key: "RIGHT", label: "RIGHT →", arrow: "→", x: 1, y: 0 },
 ];
 
@@ -102,6 +102,8 @@ const state = {
   phase: "idle", // idle | playing | checked | finished
   level: "training",
   gravity: GRAVITY_DIRS[0],
+  gravityIndex: 0,
+  actionCount: 0,
   round: 0,
   score: 0,
   correctCount: 0,
@@ -118,6 +120,20 @@ const state = {
   limitHitSide: null,
   limitHitUntil: 0,
 };
+
+function rotateGravityClockwise() {
+  state.gravityIndex = (state.gravityIndex + 1) % GRAVITY_DIRS.length;
+  state.gravity = GRAVITY_DIRS[state.gravityIndex];
+  setBanner(`Gravity rotated 90° clockwise to <strong>${state.gravity.label}</strong> (every 5 actions in Level 2).`);
+  updateHUD();
+}
+
+function registerPlayerAction() {
+  state.actionCount += 1;
+  if (state.level === "standard" && state.actionCount % 5 === 0) {
+    rotateGravityClockwise();
+  }
+}
 
 function moveJaw(side, targetMm) {
   if (state.energy <= 0) {
@@ -138,6 +154,7 @@ function moveJaw(side, targetMm) {
     if (delta > 0) {
       state.leftJawMm = clamped;
       state.energy = Math.max(0, state.energy - delta * currentLevel().energyCostPerMm);
+      registerPlayerAction();
     }
   } else if (side === "right") {
     const minRight = state.leftJawMm + MIN_GAP_MM;
@@ -150,6 +167,7 @@ function moveJaw(side, targetMm) {
     if (delta > 0) {
       state.rightJawMm = clamped;
       state.energy = Math.max(0, state.energy - delta * currentLevel().energyCostPerMm);
+      registerPlayerAction();
     }
   }
 }
@@ -264,6 +282,8 @@ function startGame() {
   state.level = levelSelect ? levelSelect.value : "training";
   const lvl = currentLevel();
   state.gravity = pickGravityForLevel();
+  state.gravityIndex = GRAVITY_DIRS.indexOf(state.gravity);
+  state.actionCount = 0;
   state.score = 0;
   state.correctCount = 0;
   state.mistakes = 0;
@@ -320,6 +340,7 @@ function sortPart(playerAccepted) {
     state.mistakes += 1;
   }
   state.phase = "checked";
+  registerPlayerAction();
   state.lastCheck = {
     error: actualError,
     passed: correctSort,
@@ -351,6 +372,8 @@ function sortPart(playerAccepted) {
 function resetGame() {
   state.phase = "idle";
   state.gravity = GRAVITY_DIRS[0];
+  state.gravityIndex = 0;
+  state.actionCount = 0;
   state.round = 0;
   state.score = 0;
   state.correctCount = 0;
