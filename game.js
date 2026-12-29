@@ -29,6 +29,12 @@ const BEAM_H = 44;
 const MAX_SCALE_MM = 220;
 const MIN_GAP_MM = 2;
 
+const WORKSTATIONS = [
+  "Station A: Lower Dock",
+  "Station B: Mid Tower",
+  "Station C: Summit Bay",
+];
+
 const LEVELS = {
   training: {
     name: "Training (Easy)",
@@ -42,6 +48,9 @@ const LEVELS = {
     ],
     defectExtraMin: 8,
     defectExtraMax: 14,
+    slideSpeed: 0.06,
+    multiStation: false,
+    gravityPull: 0,
   },
   standard: {
     name: "Standard",
@@ -52,6 +61,27 @@ const LEVELS = {
     parts: PART_CATALOG,
     defectExtraMin: 4,
     defectExtraMax: 14,
+    slideSpeed: 0.075,
+    multiStation: false,
+    gravityPull: 0.14,
+  },
+  advanced: {
+    name: "Advanced",
+    maxEnergy: 85,
+    energyCostPerMm: 0.3,
+    windLabel: "Gusting",
+    gravityLabel: "4-Dir Dynamic",
+    parts: [
+      { type: "sheave", name: "Cable Sheave", minMm: 70, maxMm: 155, tolMm: 1.5 },
+      { type: "bushing", name: "Guide Bushing", minMm: 55, maxMm: 130, tolMm: 1.0 },
+      { type: "collar", name: "Drive Collar", minMm: 65, maxMm: 145, tolMm: 1.0 },
+      { type: "roller", name: "Track Roller", minMm: 80, maxMm: 165, tolMm: 1.5 },
+    ],
+    defectExtraMin: 2,
+    defectExtraMax: 8,
+    slideSpeed: 0.13,
+    multiStation: true,
+    gravityPull: 0.26,
   },
 };
 
@@ -225,6 +255,11 @@ function pickGravityForLevel() {
   return GRAVITY_DIRS[Math.floor(Math.random() * GRAVITY_DIRS.length)];
 }
 
+function currentStationName() {
+  if (!currentLevel().multiStation) return "Station A: Main Bay";
+  return WORKSTATIONS[(Math.max(1, state.round) - 1) % WORKSTATIONS.length];
+}
+
 function startGame() {
   state.level = levelSelect ? levelSelect.value : "training";
   const lvl = currentLevel();
@@ -239,7 +274,7 @@ function startGame() {
   state.sheave = createSheave();
   resetJawsAroundSheave(state.sheave);
   setBanner(
-    `<strong>${lvl.name}</strong> — Round <strong>${state.round}</strong>: Wind ${lvl.windLabel} | Gravity ${lvl.gravityLabel}. Measure and accept or reject the part.`
+    `<strong>${lvl.name}</strong> — <strong>${currentStationName()}</strong> (Round ${state.round}): Wind ${lvl.windLabel} | Gravity ${state.gravity.label}. Measure and accept or reject.`
   );
   updateHUD();
 }
@@ -263,7 +298,7 @@ function nextRound() {
   state.sheave = createSheave();
   resetJawsAroundSheave(state.sheave);
   setBanner(
-    `Round <strong>${state.round}</strong>: Measure the outer diameter using both jaws and click <strong>Check Reading</strong>.`
+    `<strong>${currentStationName()}</strong> — Round <strong>${state.round}</strong>: Gravity <strong>${state.gravity.label}</strong>. Measure and accept or reject.`
   );
   updateHUD();
 }
@@ -1037,14 +1072,15 @@ resetBtn.addEventListener("click", resetGame);
         drawMountainTramwayBackground();
 
         if (state.sheave) {
+          const lvl = currentLevel();
           if (state.sheave.slideProgress < 1) {
-            state.sheave.slideProgress = Math.min(1, state.sheave.slideProgress + 0.06);
+            state.sheave.slideProgress = Math.min(1, state.sheave.slideProgress + lvl.slideSpeed);
           }
           if (state.phase === "playing") {
-            state.sheaveAngle += 0.002;
-            // Subtle gravity pull effect in Standard mode
-            if (state.level !== "training") {
-              const gPull = 0.14;
+            state.sheaveAngle += lvl.multiStation ? 0.0045 : 0.002;
+            // Subtle gravity pull effect in Standard / Advanced modes
+            if (lvl.gravityPull > 0) {
+              const gPull = lvl.gravityPull;
               const halfW = state.sheave.outerPx / 2;
               state.sheave.centerX = Math.max(
                 BEAM_ORIGIN_X + halfW + 10,
