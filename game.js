@@ -9,6 +9,7 @@ const energyBarEl = document.getElementById("energyBar");
 const readingEl = document.getElementById("readingValue");
 const statusBanner = document.getElementById("statusBanner");
 
+const levelSelect = document.getElementById("levelSelect");
 const startBtn = document.getElementById("startBtn");
 const acceptBtn = document.getElementById("acceptBtn");
 const rejectBtn = document.getElementById("rejectBtn");
@@ -25,15 +26,44 @@ const BEAM_H = 44;
 const MAX_SCALE_MM = 220;
 const MIN_GAP_MM = 2;
 
-const MAX_ENERGY = 100;
-const ENERGY_COST_PER_MM = 0.25;
+const LEVELS = {
+  training: {
+    name: "Training (Easy)",
+    maxEnergy: 150,
+    energyCostPerMm: 0.15,
+    windLabel: "0 km/h (Stable)",
+    gravityLabel: "9.81 m/s² (Stable)",
+    parts: [
+      { type: "bushing", name: "Guide Bushing", minMm: 75, maxMm: 120, tolMm: 5.0 },
+      { type: "sheave", name: "Cable Sheave", minMm: 85, maxMm: 135, tolMm: 5.0 },
+    ],
+    defectExtraMin: 8,
+    defectExtraMax: 14,
+  },
+  standard: {
+    name: "Standard",
+    maxEnergy: 100,
+    energyCostPerMm: 0.25,
+    windLabel: "Variable",
+    gravityLabel: "9.81 m/s²",
+    parts: PART_CATALOG,
+    defectExtraMin: 4,
+    defectExtraMax: 14,
+  },
+};
+
+function currentLevel() {
+  return LEVELS[state.level] || LEVELS.training;
+}
+
 const CORRECT_ENERGY_BONUS = 15;
 
 const state = {
   phase: "idle", // idle | playing | checked | finished
+  level: "training",
   round: 0,
   score: 0,
-  energy: MAX_ENERGY,
+  energy: 150,
   sheave: null,
   leftJawMm: 46,
   rightJawMm: 166,
@@ -64,7 +94,7 @@ function moveJaw(side, targetMm) {
     }
     if (delta > 0) {
       state.leftJawMm = clamped;
-      state.energy = Math.max(0, state.energy - delta * ENERGY_COST_PER_MM);
+      state.energy = Math.max(0, state.energy - delta * currentLevel().energyCostPerMm);
     }
   } else if (side === "right") {
     const minRight = state.leftJawMm + MIN_GAP_MM;
@@ -76,7 +106,7 @@ function moveJaw(side, targetMm) {
     }
     if (delta > 0) {
       state.rightJawMm = clamped;
-      state.energy = Math.max(0, state.energy - delta * ENERGY_COST_PER_MM);
+      state.energy = Math.max(0, state.energy - delta * currentLevel().energyCostPerMm);
     }
   }
 }
@@ -97,18 +127,19 @@ const PART_CATALOG = [
 ];
 
 function createSheave() {
-  const def = PART_CATALOG[Math.floor(Math.random() * PART_CATALOG.length)];
+  const lvl = currentLevel();
+  const def = lvl.parts[Math.floor(Math.random() * lvl.parts.length)];
   const targetMm = Math.round(def.minMm + Math.random() * (def.maxMm - def.minMm));
   const isInSpec = Math.random() < 0.6;
   let outerMm = targetMm;
   if (isInSpec) {
     // Small variation inside tolerance
-    const drift = (Math.random() * 2 - 1) * (def.tolMm * 0.65);
+    const drift = (Math.random() * 2 - 1) * (def.tolMm * 0.55);
     outerMm = Math.round((targetMm + drift) * 2) / 2;
   } else {
     // Defective part clearly outside tolerance
     const dir = Math.random() < 0.5 ? -1 : 1;
-    const extra = 4 + Math.random() * 10;
+    const extra = lvl.defectExtraMin + Math.random() * (lvl.defectExtraMax - lvl.defectExtraMin);
     outerMm = Math.round(
       Math.max(40, Math.min(MAX_SCALE_MM - 20, targetMm + dir * (def.tolMm + extra))) * 2
     ) / 2;
@@ -144,8 +175,9 @@ function updateHUD() {
     ? `${state.sheave.targetMm.toFixed(1)} ±${state.sheave.toleranceMm.toFixed(1)} mm`
     : "—";
 
+  const lvl = currentLevel();
   const energyRounded = Math.round(state.energy);
-  const energyPct = Math.max(0, Math.min(100, (state.energy / MAX_ENERGY) * 100));
+  const energyPct = Math.max(0, Math.min(100, (state.energy / lvl.maxEnergy) * 100));
   energyEl.textContent = `${energyRounded}`;
   energyBarEl.style.width = `${energyPct}%`;
   const levelClass = energyPct <= 15 ? "empty" : energyPct <= 45 ? "low" : "";
@@ -166,15 +198,17 @@ function resetJawsAroundSheave(sheave) {
 }
 
 function startGame() {
+  state.level = levelSelect ? levelSelect.value : "training";
+  const lvl = currentLevel();
   state.score = 0;
   state.round = 1;
-  state.energy = MAX_ENERGY;
+  state.energy = lvl.maxEnergy;
   state.phase = "playing";
   state.lastCheck = null;
   state.sheave = createSheave();
   resetJawsAroundSheave(state.sheave);
   setBanner(
-    `Round <strong>${state.round}</strong>: Adjust both caliper jaws snugly around the cable sheave outer rim, then click <strong>Check Reading</strong>.`
+    `<strong>${lvl.name}</strong> — Round <strong>${state.round}</strong>: Wind ${lvl.windLabel} | Gravity ${lvl.gravityLabel}. Measure and accept or reject the part.`
   );
   updateHUD();
 }
@@ -212,7 +246,7 @@ function sortPart(playerAccepted) {
   const points = correctSort ? 100 : 0;
   state.score += points;
   if (correctSort) {
-    state.energy = Math.min(MAX_ENERGY, state.energy + CORRECT_ENERGY_BONUS);
+    state.energy = Math.min(currentLevel().maxEnergy, state.energy + CORRECT_ENERGY_BONUS);
   }
   state.phase = "checked";
   state.lastCheck = {
@@ -247,7 +281,7 @@ function resetGame() {
   state.phase = "idle";
   state.round = 0;
   state.score = 0;
-  state.energy = MAX_ENERGY;
+  state.energy = currentLevel().maxEnergy;
   state.sheave = null;
   state.leftJawMm = 46;
   state.rightJawMm = 166;
