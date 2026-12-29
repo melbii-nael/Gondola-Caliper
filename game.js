@@ -3,6 +3,7 @@ const ctx = canvas.getContext("2d");
 
 const scoreEl = document.getElementById("scoreValue");
 const roundEl = document.getElementById("roundValue");
+const specEl = document.getElementById("specValue");
 const readingEl = document.getElementById("readingValue");
 const statusBanner = document.getElementById("statusBanner");
 
@@ -66,17 +67,30 @@ function jawX(mm) {
   return BEAM_ORIGIN_X + mm * PIXELS_PER_MM;
 }
 
+const PART_CATALOG = [
+  { type: "sheave", name: "Cable Sheave", minMm: 70, maxMm: 155, tolMm: 2.5 },
+  { type: "bushing", name: "Guide Bushing", minMm: 55, maxMm: 125, tolMm: 2.0 },
+  { type: "collar", name: "Drive Collar", minMm: 65, maxMm: 145, tolMm: 1.5 },
+  { type: "roller", name: "Track Roller", minMm: 80, maxMm: 165, tolMm: 3.0 },
+];
+
 function createSheave() {
-  const outerMm = Math.round(70 + Math.random() * 85); // 70 - 155 mm
+  const def = PART_CATALOG[Math.floor(Math.random() * PART_CATALOG.length)];
+  const outerMm = Math.round(def.minMm + Math.random() * (def.maxMm - def.minMm));
   const grooveDepthMm = Math.round(8 + Math.random() * 6);
   const centerMm = 110 + (Math.random() - 0.5) * 24;
   return {
+    type: def.type,
+    name: def.name,
     outerMm,
+    targetMm: outerMm,
+    toleranceMm: def.tolMm,
     outerPx: outerMm * PIXELS_PER_MM,
     grooveDepthPx: grooveDepthMm * PIXELS_PER_MM,
     centerX: jawX(centerMm),
     centerY: 265,
     spokes: 5 + Math.floor(Math.random() * 2),
+    slideProgress: 0,
   };
 }
 
@@ -89,6 +103,9 @@ function updateHUD() {
   scoreEl.textContent = state.score;
   roundEl.textContent = `${state.round} / ${TOTAL_ROUNDS}`;
   readingEl.textContent = `${currentMeasurementMm().toFixed(1)} mm`;
+  specEl.textContent = state.sheave
+    ? `${state.sheave.targetMm.toFixed(1)} ±${state.sheave.toleranceMm.toFixed(1)} mm`
+    : "—";
 
   startBtn.disabled = state.phase === "playing" || state.phase === "checked";
   checkBtn.disabled = state.phase !== "playing";
@@ -140,9 +157,9 @@ function nextRound() {
 function checkReading() {
   if (state.phase !== "playing" || !state.sheave) return;
   const measured = currentMeasurementMm();
-  const error = Math.abs(measured - state.sheave.outerMm);
+  const error = Math.abs(measured - state.sheave.targetMm);
   const exact = error <= 0.8;
-  const passed = error <= TOLERANCE_MM;
+  const passed = error <= state.sheave.toleranceMm;
 
   let points = 0;
   if (exact) points = 100;
@@ -155,17 +172,17 @@ function checkReading() {
 
   if (exact) {
     setBanner(
-      `Exact measurement! Reading: <strong>${measured.toFixed(1)} mm</strong> (Actual: <strong>${state.sheave.outerMm.toFixed(1)} mm</strong>) — <strong>+${points} pts</strong>.`,
+      `Exact measurement on <strong>${state.sheave.name}</strong>! Reading: <strong>${measured.toFixed(1)} mm</strong> (Spec: <strong>${state.sheave.targetMm.toFixed(1)} ±${state.sheave.toleranceMm.toFixed(1)} mm</strong>) — <strong>+${points} pts</strong>.`,
       "success"
     );
   } else if (passed) {
     setBanner(
-      `Within tolerance (±${TOLERANCE_MM} mm). Reading: <strong>${measured.toFixed(1)} mm</strong> (Actual: <strong>${state.sheave.outerMm.toFixed(1)} mm</strong>) — <strong>+${points} pts</strong>.`,
+      `Within tolerance (±${state.sheave.toleranceMm.toFixed(1)} mm) on <strong>${state.sheave.name}</strong>. Reading: <strong>${measured.toFixed(1)} mm</strong> (Spec: <strong>${state.sheave.targetMm.toFixed(1)} mm</strong>) — <strong>+${points} pts</strong>.`,
       "success"
     );
   } else {
     setBanner(
-      `Out of spec (off by ${error.toFixed(1)} mm). Reading: <strong>${measured.toFixed(1)} mm</strong> (Actual: <strong>${state.sheave.outerMm.toFixed(1)} mm</strong>) — <strong>+${points} pts</strong>.`,
+      `Out of spec (off by ${error.toFixed(1)} mm) on <strong>${state.sheave.name}</strong>. Reading: <strong>${measured.toFixed(1)} mm</strong> (Spec: <strong>${state.sheave.targetMm.toFixed(1)} ±${state.sheave.toleranceMm.toFixed(1)} mm</strong>) — <strong>+${points} pts</strong>.`,
       "error"
     );
   }
@@ -511,6 +528,130 @@ resetBtn.addEventListener("click", resetGame);
         ctx.fillRect(0, 0, w, h);
       }
 
+      function drawMechanicalPart(part) {
+        const ease = 1 - Math.pow(1 - part.slideProgress, 3);
+        const slideOffsetX = (1 - ease) * -280;
+
+        ctx.save();
+        ctx.translate(slideOffsetX, 0);
+
+        if (part.type === "sheave") {
+          drawSheave(part);
+        } else {
+          const { centerX, centerY, outerPx } = part;
+          const halfW = outerPx / 2;
+          const bodyH = part.type === "roller" ? 132 : part.type === "collar" ? 108 : 96;
+          const topY = centerY - bodyH / 2;
+
+          // Subtle drop shadow
+          ctx.fillStyle = "rgba(0, 0, 0, 0.42)";
+          ctx.beginPath();
+          ctx.roundRect(centerX - halfW, topY + 10, outerPx, bodyH, 8);
+          ctx.fill();
+
+          // Metallic body gradient
+          const bodyGrad = ctx.createLinearGradient(0, topY, 0, topY + bodyH);
+          bodyGrad.addColorStop(0, "#cbd5e1");
+          bodyGrad.addColorStop(0.28, "#64748b");
+          bodyGrad.addColorStop(0.5, "#e2e8f0");
+          bodyGrad.addColorStop(0.75, "#475569");
+          bodyGrad.addColorStop(1, "#94a3b8");
+
+          ctx.fillStyle = bodyGrad;
+          ctx.strokeStyle = "#e2e8f0";
+          ctx.lineWidth = 2;
+
+          if (part.type === "bushing") {
+            ctx.beginPath();
+            ctx.roundRect(centerX - halfW, topY, outerPx, bodyH, 6);
+            ctx.fill();
+            ctx.stroke();
+            // Flange bands
+            ctx.fillStyle = "#334155";
+            ctx.fillRect(centerX - halfW + 10, topY + 6, 12, bodyH - 12);
+            ctx.fillRect(centerX + halfW - 22, topY + 6, 12, bodyH - 12);
+          } else if (part.type === "collar") {
+            const shoulder = outerPx * 0.14;
+            ctx.beginPath();
+            ctx.roundRect(centerX - halfW, topY + 14, outerPx, bodyH - 28, 6);
+            ctx.fill();
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.roundRect(centerX - halfW + shoulder, topY, outerPx - shoulder * 2, bodyH, 6);
+            ctx.fill();
+            ctx.stroke();
+            // Bolt holes
+            ctx.fillStyle = "#0b1220";
+            ctx.beginPath();
+            ctx.arc(centerX - halfW + shoulder + 18, centerY, 6, 0, Math.PI * 2);
+            ctx.arc(centerX + halfW - shoulder - 18, centerY, 6, 0, Math.PI * 2);
+            ctx.fill();
+          } else {
+            // Track Roller
+            ctx.beginPath();
+            ctx.roundRect(centerX - halfW, topY, outerPx, bodyH, 8);
+            ctx.fill();
+            ctx.stroke();
+            // Recessed inner band
+            ctx.fillStyle = "#1e293b";
+            ctx.fillRect(centerX - halfW + 18, topY + 18, outerPx - 36, bodyH - 36);
+            ctx.strokeStyle = "#94a3b8";
+            ctx.lineWidth = 1.5;
+            ctx.strokeRect(centerX - halfW + 18, topY + 18, outerPx - 36, bodyH - 36);
+          }
+
+          // Center axle bore
+          ctx.fillStyle = "#0b1220";
+          ctx.strokeStyle = "#f59e0b";
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.arc(centerX, centerY, 16, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+
+          if (state.phase === "checked") {
+            const leftEdge = centerX - halfW;
+            const rightEdge = centerX + halfW;
+            ctx.save();
+            ctx.setLineDash([6, 4]);
+            ctx.strokeStyle = state.lastCheck.passed ? "#22c55e" : "#ef4444";
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.moveTo(leftEdge, 95);
+            ctx.lineTo(leftEdge, 420);
+            ctx.moveTo(rightEdge, 95);
+            ctx.lineTo(rightEdge, 420);
+            ctx.stroke();
+            ctx.restore();
+          }
+        }
+
+        // Spec badge at bottom-left of workbench
+        const badgeX = 24;
+        const badgeY = canvas.height - 54;
+        ctx.fillStyle = "rgba(15, 23, 42, 0.9)";
+        ctx.strokeStyle = "#f59e0b";
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.roundRect(badgeX, badgeY, 276, 36, 7);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = "#f8fafc";
+        ctx.font = "bold 12px sans-serif";
+        ctx.textAlign = "left";
+        ctx.fillText(`PART: ${part.name}`, badgeX + 12, badgeY + 15);
+        ctx.fillStyle = "#fbbf24";
+        ctx.font = "12px monospace";
+        ctx.fillText(
+          `SPEC: ${part.targetMm.toFixed(1)} ±${part.toleranceMm.toFixed(1)} mm`,
+          badgeX + 12,
+          badgeY + 29
+        );
+
+        ctx.restore();
+      }
+
       function drawSheave(sheave) {
         const { centerX, centerY, outerPx, grooveDepthPx, spokes } = sheave;
         const outerR = outerPx / 2;
@@ -767,10 +908,13 @@ resetBtn.addEventListener("click", resetGame);
         drawMountainTramwayBackground();
 
         if (state.sheave) {
+          if (state.sheave.slideProgress < 1) {
+            state.sheave.slideProgress = Math.min(1, state.sheave.slideProgress + 0.06);
+          }
           if (state.phase === "playing") {
             state.sheaveAngle += 0.002;
           }
-          drawSheave(state.sheave);
+          drawMechanicalPart(state.sheave);
         } else {
           drawIdleMessage();
         }
