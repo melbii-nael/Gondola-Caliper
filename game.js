@@ -5,6 +5,7 @@ const scoreEl = document.getElementById("scoreValue");
 const mistakesEl = document.getElementById("mistakesValue");
 const accuracyEl = document.getElementById("accuracyValue");
 const roundEl = document.getElementById("roundValue");
+const gravityEl = document.getElementById("gravityValue");
 const specEl = document.getElementById("specValue");
 const energyEl = document.getElementById("energyValue");
 const energyBarEl = document.getElementById("energyBar");
@@ -58,11 +59,19 @@ function currentLevel() {
   return LEVELS[state.level] || LEVELS.training;
 }
 
+const GRAVITY_DIRS = [
+  { key: "DOWN", label: "DOWN ↓", arrow: "↓", x: 0, y: 1 },
+  { key: "UP", label: "UP ↑", arrow: "↑", x: 0, y: -1 },
+  { key: "LEFT", label: "LEFT ←", arrow: "←", x: -1, y: 0 },
+  { key: "RIGHT", label: "RIGHT →", arrow: "→", x: 1, y: 0 },
+];
+
 const CORRECT_ENERGY_BONUS = 15;
 
 const state = {
   phase: "idle", // idle | playing | checked | finished
   level: "training",
+  gravity: GRAVITY_DIRS[0],
   round: 0,
   score: 0,
   correctCount: 0,
@@ -182,6 +191,7 @@ function updateHUD() {
   mistakesEl.textContent = state.mistakes;
   const acc = accuracyPercent();
   accuracyEl.textContent = acc === null ? "—" : `${acc}%`;
+  gravityEl.textContent = state.gravity.label;
   roundEl.textContent = `${state.round} / ${TOTAL_ROUNDS}`;
   readingEl.textContent = `${currentMeasurementMm().toFixed(1)} mm`;
   specEl.textContent = state.sheave
@@ -210,9 +220,15 @@ function resetJawsAroundSheave(sheave) {
   state.rightJawMm = Math.min(MAX_SCALE_MM, Math.round((centerMm + half) * 2) / 2);
 }
 
+function pickGravityForLevel() {
+  if (state.level === "training") return GRAVITY_DIRS[0];
+  return GRAVITY_DIRS[Math.floor(Math.random() * GRAVITY_DIRS.length)];
+}
+
 function startGame() {
   state.level = levelSelect ? levelSelect.value : "training";
   const lvl = currentLevel();
+  state.gravity = pickGravityForLevel();
   state.score = 0;
   state.correctCount = 0;
   state.mistakes = 0;
@@ -242,6 +258,7 @@ function nextRound() {
 
   state.round += 1;
   state.phase = "playing";
+  state.gravity = pickGravityForLevel();
   state.lastCheck = null;
   state.sheave = createSheave();
   resetJawsAroundSheave(state.sheave);
@@ -298,6 +315,7 @@ function sortPart(playerAccepted) {
 
 function resetGame() {
   state.phase = "idle";
+  state.gravity = GRAVITY_DIRS[0];
   state.round = 0;
   state.score = 0;
   state.correctCount = 0;
@@ -1024,6 +1042,19 @@ resetBtn.addEventListener("click", resetGame);
           }
           if (state.phase === "playing") {
             state.sheaveAngle += 0.002;
+            // Subtle gravity pull effect in Standard mode
+            if (state.level !== "training") {
+              const gPull = 0.14;
+              const halfW = state.sheave.outerPx / 2;
+              state.sheave.centerX = Math.max(
+                BEAM_ORIGIN_X + halfW + 10,
+                Math.min(jawX(MAX_SCALE_MM) - halfW - 10, state.sheave.centerX + state.gravity.x * gPull)
+              );
+              state.sheave.centerY = Math.max(
+                220,
+                Math.min(310, state.sheave.centerY + state.gravity.y * gPull)
+              );
+            }
           }
           drawMechanicalPart(state.sheave);
         } else {
@@ -1031,7 +1062,31 @@ resetBtn.addEventListener("click", resetGame);
         }
 
         drawCaliper();
+        drawGravityBadge();
         requestAnimationFrame(render);
+      }
+
+      function drawGravityBadge() {
+        const bx = canvas.width - 146;
+        const by = 18;
+        ctx.save();
+        ctx.fillStyle = "rgba(15, 23, 42, 0.88)";
+        ctx.strokeStyle = "#38bdf8";
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.roundRect(bx, by, 128, 34, 7);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = "#94a3b8";
+        ctx.font = "bold 10px sans-serif";
+        ctx.textAlign = "left";
+        ctx.fillText("GRAVITY", bx + 10, by + 14);
+
+        ctx.fillStyle = "#38bdf8";
+        ctx.font = "bold 13px monospace";
+        ctx.fillText(state.gravity.label, bx + 10, by + 28);
+        ctx.restore();
       }
 
       updateHUD();
