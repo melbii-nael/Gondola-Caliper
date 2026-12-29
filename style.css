@@ -199,6 +199,24 @@ body {
   background: var(--accent-cyan-hover);
 }
 
+.btn-accept {
+  background: var(--success);
+  color: #052e16;
+}
+
+.btn-accept:hover:not(:disabled) {
+  background: #4ade80;
+}
+
+.btn-reject {
+  background: var(--danger);
+  color: #fef2f2;
+}
+
+.btn-reject:hover:not(:disabled) {
+  background: #f87171;
+}
+
 .btn-secondary {
   background: #334155;
   color: var(--text-main);

@@ -8,7 +8,8 @@ const readingEl = document.getElementById("readingValue");
 const statusBanner = document.getElementById("statusBanner");
 
 const startBtn = document.getElementById("startBtn");
-const checkBtn = document.getElementById("checkBtn");
+const acceptBtn = document.getElementById("acceptBtn");
+const rejectBtn = document.getElementById("rejectBtn");
 const nextBtn = document.getElementById("nextBtn");
 const resetBtn = document.getElementById("resetBtn");
 
@@ -76,15 +77,30 @@ const PART_CATALOG = [
 
 function createSheave() {
   const def = PART_CATALOG[Math.floor(Math.random() * PART_CATALOG.length)];
-  const outerMm = Math.round(def.minMm + Math.random() * (def.maxMm - def.minMm));
+  const targetMm = Math.round(def.minMm + Math.random() * (def.maxMm - def.minMm));
+  const isInSpec = Math.random() < 0.6;
+  let outerMm = targetMm;
+  if (isInSpec) {
+    // Small variation inside tolerance
+    const drift = (Math.random() * 2 - 1) * (def.tolMm * 0.65);
+    outerMm = Math.round((targetMm + drift) * 2) / 2;
+  } else {
+    // Defective part clearly outside tolerance
+    const dir = Math.random() < 0.5 ? -1 : 1;
+    const extra = 4 + Math.random() * 10;
+    outerMm = Math.round(
+      Math.max(40, Math.min(MAX_SCALE_MM - 20, targetMm + dir * (def.tolMm + extra))) * 2
+    ) / 2;
+  }
   const grooveDepthMm = Math.round(8 + Math.random() * 6);
   const centerMm = 110 + (Math.random() - 0.5) * 24;
   return {
     type: def.type,
     name: def.name,
     outerMm,
-    targetMm: outerMm,
+    targetMm,
     toleranceMm: def.tolMm,
+    isInSpec: Math.abs(outerMm - targetMm) <= def.tolMm,
     outerPx: outerMm * PIXELS_PER_MM,
     grooveDepthPx: grooveDepthMm * PIXELS_PER_MM,
     centerX: jawX(centerMm),
@@ -108,7 +124,8 @@ function updateHUD() {
     : "—";
 
   startBtn.disabled = state.phase === "playing" || state.phase === "checked";
-  checkBtn.disabled = state.phase !== "playing";
+  acceptBtn.disabled = state.phase !== "playing";
+  rejectBtn.disabled = state.phase !== "playing";
   nextBtn.disabled = state.phase !== "checked";
 }
 
@@ -154,40 +171,42 @@ function nextRound() {
   updateHUD();
 }
 
-function checkReading() {
+function sortPart(playerAccepted) {
   if (state.phase !== "playing" || !state.sheave) return;
+  const part = state.sheave;
   const measured = currentMeasurementMm();
-  const error = Math.abs(measured - state.sheave.targetMm);
-  const exact = error <= 0.8;
-  const passed = error <= state.sheave.toleranceMm;
+  const actualError = Math.abs(part.outerMm - part.targetMm);
+  const inSpec = part.isInSpec;
+  const correctSort = playerAccepted === inSpec;
 
-  let points = 0;
-  if (exact) points = 100;
-  else if (passed) points = 70;
-  else if (error <= 6) points = 30;
-
+  const points = correctSort ? 100 : 0;
   state.score += points;
   state.phase = "checked";
-  state.lastCheck = { error, exact, passed, points, measured };
+  state.lastCheck = {
+    error: actualError,
+    passed: correctSort,
+    inSpec,
+    playerAccepted,
+    points,
+    measured,
+  };
 
-  if (exact) {
+  const verdict = inSpec ? "IN SPEC" : "OUT OF SPEC";
+  const action = playerAccepted ? "accepted" : "rejected";
+
+  if (correctSort) {
     setBanner(
-      `Exact measurement on <strong>${state.sheave.name}</strong>! Reading: <strong>${measured.toFixed(1)} mm</strong> (Spec: <strong>${state.sheave.targetMm.toFixed(1)} ±${state.sheave.toleranceMm.toFixed(1)} mm</strong>) — <strong>+${points} pts</strong>.`,
-      "success"
-    );
-  } else if (passed) {
-    setBanner(
-      `Within tolerance (±${state.sheave.toleranceMm.toFixed(1)} mm) on <strong>${state.sheave.name}</strong>. Reading: <strong>${measured.toFixed(1)} mm</strong> (Spec: <strong>${state.sheave.targetMm.toFixed(1)} mm</strong>) — <strong>+${points} pts</strong>.`,
+      `Correct! You ${action} this <strong>${part.name}</strong> (${verdict}). Actual: <strong>${part.outerMm.toFixed(1)} mm</strong> | Spec: <strong>${part.targetMm.toFixed(1)} ±${part.toleranceMm.toFixed(1)} mm</strong> — <strong>+${points} pts</strong>.`,
       "success"
     );
   } else {
     setBanner(
-      `Out of spec (off by ${error.toFixed(1)} mm) on <strong>${state.sheave.name}</strong>. Reading: <strong>${measured.toFixed(1)} mm</strong> (Spec: <strong>${state.sheave.targetMm.toFixed(1)} ±${state.sheave.toleranceMm.toFixed(1)} mm</strong>) — <strong>+${points} pts</strong>.`,
+      `Wrong sort! You ${action} a <strong>${verdict}</strong> ${part.name}. Actual: <strong>${part.outerMm.toFixed(1)} mm</strong> | Spec: <strong>${part.targetMm.toFixed(1)} ±${part.toleranceMm.toFixed(1)} mm</strong> — <strong>+0 pts</strong>.`,
       "error"
     );
   }
 
-  nextBtn.textContent = state.round >= TOTAL_ROUNDS ? "Finish" : "Next Sheave";
+  nextBtn.textContent = state.round >= TOTAL_ROUNDS ? "Finish" : "Next Part";
   updateHUD();
 }
 
@@ -311,13 +330,16 @@ window.addEventListener("keydown", (evt) => {
   } else if (evt.key === "a" || evt.key === "A") {
     moveJaw("left", state.leftJawMm - step);
     updateHUD();
-  } else if (evt.key === "Enter") {
-    checkReading();
+  } else if (evt.key === "y" || evt.key === "Y") {
+    sortPart(true);
+  } else if (evt.key === "n" || evt.key === "N") {
+    sortPart(false);
   }
 });
 
 startBtn.addEventListener("click", startGame);
-checkBtn.addEventListener("click", checkReading);
+acceptBtn.addEventListener("click", () => sortPart(true));
+rejectBtn.addEventListener("click", () => sortPart(false));
 nextBtn.addEventListener("click", nextRound);
 resetBtn.addEventListener("click", resetGame);
 
