@@ -15,31 +15,43 @@ const TOTAL_ROUNDS = 5;
 const PIXELS_PER_MM = 2.6;
 const TOLERANCE_MM = 2.5;
 
-const CALIPER_Y = 235;
-const FIXED_JAW_X = 280;
-const MAX_JAW_MM = 180;
+const BEAM_ORIGIN_X = 160;
+const BEAM_Y = 82;
+const BEAM_H = 44;
+const MAX_SCALE_MM = 220;
+const MIN_GAP_MM = 2;
 
 const state = {
   phase: "idle", // idle | playing | checked | finished
   round: 0,
   score: 0,
   sheave: null,
-  jawMm: 120,
-  dragging: false,
+  leftJawMm: 46,
+  rightJawMm: 166,
+  activeJaw: null, // "left" | "right" | null
   dragOffsetX: 0,
   lastCheck: null,
   sheaveAngle: 0,
   gondolaT: 0.25,
 };
 
+function currentMeasurementMm() {
+  return Math.max(0, state.rightJawMm - state.leftJawMm);
+}
+
+function jawX(mm) {
+  return BEAM_ORIGIN_X + mm * PIXELS_PER_MM;
+}
+
 function createSheave() {
   const outerMm = Math.round(70 + Math.random() * 85); // 70 - 155 mm
   const grooveDepthMm = Math.round(8 + Math.random() * 6);
+  const centerMm = 110 + (Math.random() - 0.5) * 24;
   return {
     outerMm,
     outerPx: outerMm * PIXELS_PER_MM,
     grooveDepthPx: grooveDepthMm * PIXELS_PER_MM,
-    centerX: FIXED_JAW_X + (outerMm * PIXELS_PER_MM) / 2,
+    centerX: jawX(centerMm),
     centerY: 265,
     spokes: 5 + Math.floor(Math.random() * 2),
   };
@@ -53,11 +65,18 @@ function setBanner(html, type = "") {
 function updateHUD() {
   scoreEl.textContent = state.score;
   roundEl.textContent = `${state.round} / ${TOTAL_ROUNDS}`;
-  readingEl.textContent = `${state.jawMm.toFixed(1)} mm`;
+  readingEl.textContent = `${currentMeasurementMm().toFixed(1)} mm`;
 
   startBtn.disabled = state.phase === "playing" || state.phase === "checked";
   checkBtn.disabled = state.phase !== "playing";
   nextBtn.disabled = state.phase !== "checked";
+}
+
+function resetJawsAroundSheave(sheave) {
+  const centerMm = (sheave.centerX - BEAM_ORIGIN_X) / PIXELS_PER_MM;
+  const half = sheave.outerMm / 2 + 18;
+  state.leftJawMm = Math.max(0, Math.round((centerMm - half) * 2) / 2);
+  state.rightJawMm = Math.min(MAX_SCALE_MM, Math.round((centerMm + half) * 2) / 2);
 }
 
 function startGame() {
@@ -66,9 +85,9 @@ function startGame() {
   state.phase = "playing";
   state.lastCheck = null;
   state.sheave = createSheave();
-  state.jawMm = Math.min(MAX_JAW_MM, Math.max(20, state.sheave.outerMm + 28));
+  resetJawsAroundSheave(state.sheave);
   setBanner(
-    `Round <strong>${state.round}</strong>: Close the caliper jaws snugly around the cable sheave outer rim, then click <strong>Check Reading</strong>.`
+    `Round <strong>${state.round}</strong>: Adjust both caliper jaws snugly around the cable sheave outer rim, then click <strong>Check Reading</strong>.`
   );
   updateHUD();
 }
@@ -88,16 +107,17 @@ function nextRound() {
   state.phase = "playing";
   state.lastCheck = null;
   state.sheave = createSheave();
-  state.jawMm = Math.min(MAX_JAW_MM, Math.max(20, state.sheave.outerMm + (Math.random() > 0.5 ? 26 : -22)));
+  resetJawsAroundSheave(state.sheave);
   setBanner(
-    `Round <strong>${state.round}</strong>: Measure the outer diameter of this cable sheave and click <strong>Check Reading</strong>.`
+    `Round <strong>${state.round}</strong>: Measure the outer diameter using both jaws and click <strong>Check Reading</strong>.`
   );
   updateHUD();
 }
 
 function checkReading() {
   if (state.phase !== "playing" || !state.sheave) return;
-  const error = Math.abs(state.jawMm - state.sheave.outerMm);
+  const measured = currentMeasurementMm();
+  const error = Math.abs(measured - state.sheave.outerMm);
   const exact = error <= 0.8;
   const passed = error <= TOLERANCE_MM;
 
@@ -108,21 +128,21 @@ function checkReading() {
 
   state.score += points;
   state.phase = "checked";
-  state.lastCheck = { error, exact, passed, points };
+  state.lastCheck = { error, exact, passed, points, measured };
 
   if (exact) {
     setBanner(
-      `Exact measurement! Reading: <strong>${state.jawMm.toFixed(1)} mm</strong> (Actual: <strong>${state.sheave.outerMm.toFixed(1)} mm</strong>) — <strong>+${points} pts</strong>.`,
+      `Exact measurement! Reading: <strong>${measured.toFixed(1)} mm</strong> (Actual: <strong>${state.sheave.outerMm.toFixed(1)} mm</strong>) — <strong>+${points} pts</strong>.`,
       "success"
     );
   } else if (passed) {
     setBanner(
-      `Within tolerance (±${TOLERANCE_MM} mm). Reading: <strong>${state.jawMm.toFixed(1)} mm</strong> (Actual: <strong>${state.sheave.outerMm.toFixed(1)} mm</strong>) — <strong>+${points} pts</strong>.`,
+      `Within tolerance (±${TOLERANCE_MM} mm). Reading: <strong>${measured.toFixed(1)} mm</strong> (Actual: <strong>${state.sheave.outerMm.toFixed(1)} mm</strong>) — <strong>+${points} pts</strong>.`,
       "success"
     );
   } else {
     setBanner(
-      `Out of spec (off by ${error.toFixed(1)} mm). Reading: <strong>${state.jawMm.toFixed(1)} mm</strong> (Actual: <strong>${state.sheave.outerMm.toFixed(1)} mm</strong>) — <strong>+${points} pts</strong>.`,
+      `Out of spec (off by ${error.toFixed(1)} mm). Reading: <strong>${measured.toFixed(1)} mm</strong> (Actual: <strong>${state.sheave.outerMm.toFixed(1)} mm</strong>) — <strong>+${points} pts</strong>.`,
       "error"
     );
   }
@@ -136,7 +156,9 @@ function resetGame() {
   state.round = 0;
   state.score = 0;
   state.sheave = null;
-  state.jawMm = 120;
+  state.leftJawMm = 46;
+  state.rightJawMm = 166;
+  state.activeJaw = null;
   state.lastCheck = null;
   nextBtn.textContent = "Next Sheave";
   setBanner('Press <strong>Start Game</strong> to inspect a cable sheave.');
@@ -153,17 +175,28 @@ function getCanvasPoint(evt) {
   };
 }
 
-function movableJawX() {
-  return FIXED_JAW_X + state.jawMm * PIXELS_PER_MM;
+function hitTestJaw(pt) {
+  if (pt.y < BEAM_Y - 24 || pt.y > 405) return null;
+  const lx = jawX(state.leftJawMm);
+  const rx = jawX(state.rightJawMm);
+  const inLeft = pt.x >= lx - 52 && pt.x <= lx + 16;
+  const inRight = pt.x >= rx - 16 && pt.x <= rx + 52;
+  if (inLeft && inRight) {
+    return Math.abs(pt.x - lx) <= Math.abs(pt.x - rx) ? "left" : "right";
+  }
+  if (inLeft) return "left";
+  if (inRight) return "right";
+  return null;
 }
 
 canvas.addEventListener("pointerdown", (evt) => {
   if (state.phase !== "playing") return;
   const pt = getCanvasPoint(evt);
-  const jx = movableJawX();
-  if (pt.x >= jx - 18 && pt.x <= jx + 88 && pt.y >= CALIPER_Y - 110 && pt.y <= CALIPER_Y + 120) {
-    state.dragging = true;
-    state.dragOffsetX = pt.x - jx;
+  const hit = hitTestJaw(pt);
+  if (hit) {
+    state.activeJaw = hit;
+    const currentX = hit === "left" ? jawX(state.leftJawMm) : jawX(state.rightJawMm);
+    state.dragOffsetX = pt.x - currentX;
     canvas.setPointerCapture(evt.pointerId);
     canvas.style.cursor = "grabbing";
   }
@@ -171,32 +204,25 @@ canvas.addEventListener("pointerdown", (evt) => {
 
 canvas.addEventListener("pointermove", (evt) => {
   const pt = getCanvasPoint(evt);
-  const jx = movableJawX();
 
-  if (state.dragging) {
+  if (state.activeJaw) {
     const newX = pt.x - state.dragOffsetX;
-    const rawMm = (newX - FIXED_JAW_X) / PIXELS_PER_MM;
-    state.jawMm = Math.max(0, Math.min(MAX_JAW_MM, Math.round(rawMm * 2) / 2));
+    const rawMm = Math.round(((newX - BEAM_ORIGIN_X) / PIXELS_PER_MM) * 2) / 2;
+    if (state.activeJaw === "left") {
+      state.leftJawMm = Math.max(0, Math.min(state.rightJawMm - MIN_GAP_MM, rawMm));
+    } else {
+      state.rightJawMm = Math.min(MAX_SCALE_MM, Math.max(state.leftJawMm + MIN_GAP_MM, rawMm));
+    }
     updateHUD();
     return;
   }
 
-  if (
-    state.phase === "playing" &&
-    pt.x >= jx - 18 &&
-    pt.x <= jx + 88 &&
-    pt.y >= CALIPER_Y - 110 &&
-    pt.y <= CALIPER_Y + 120
-  ) {
-    canvas.style.cursor = "grab";
-  } else {
-    canvas.style.cursor = "default";
-  }
+  canvas.style.cursor = state.phase === "playing" && hitTestJaw(pt) ? "grab" : "default";
 });
 
 function stopDrag(evt) {
-  if (!state.dragging) return;
-  state.dragging = false;
+  if (!state.activeJaw) return;
+  state.activeJaw = null;
   canvas.style.cursor = "default";
   try {
     canvas.releasePointerCapture(evt.pointerId);
@@ -210,13 +236,19 @@ window.addEventListener("keydown", (evt) => {
   if (state.phase !== "playing") return;
   const step = evt.shiftKey ? 0.5 : 2;
   if (evt.key === "ArrowRight") {
-    state.jawMm = Math.min(MAX_JAW_MM, state.jawMm + step);
+    state.rightJawMm = Math.min(MAX_SCALE_MM, state.rightJawMm + step);
     updateHUD();
     evt.preventDefault();
   } else if (evt.key === "ArrowLeft") {
-    state.jawMm = Math.max(0, state.jawMm - step);
+    state.rightJawMm = Math.max(state.leftJawMm + MIN_GAP_MM, state.rightJawMm - step);
     updateHUD();
     evt.preventDefault();
+  } else if (evt.key === "d" || evt.key === "D") {
+    state.leftJawMm = Math.min(state.rightJawMm - MIN_GAP_MM, state.leftJawMm + step);
+    updateHUD();
+  } else if (evt.key === "a" || evt.key === "A") {
+    state.leftJawMm = Math.max(0, state.leftJawMm - step);
+    updateHUD();
   } else if (evt.key === "Enter") {
     checkReading();
   }
@@ -514,16 +546,17 @@ resetBtn.addEventListener("click", resetGame);
 
         ctx.restore();
 
-        // Reference guide line down the left edge
+        // Reference guide lines on the actual sheave edges after checking
         if (state.phase === "checked") {
+          const leftEdge = centerX - outerR;
           const rightEdge = centerX + outerR;
           ctx.save();
           ctx.setLineDash([6, 4]);
           ctx.strokeStyle = state.lastCheck.passed ? "#22c55e" : "#ef4444";
           ctx.lineWidth = 2;
           ctx.beginPath();
-          ctx.moveTo(FIXED_JAW_X, 95);
-          ctx.lineTo(FIXED_JAW_X, 420);
+          ctx.moveTo(leftEdge, 95);
+          ctx.lineTo(leftEdge, 420);
           ctx.moveTo(rightEdge, 95);
           ctx.lineTo(rightEdge, 420);
           ctx.stroke();
@@ -532,14 +565,14 @@ resetBtn.addEventListener("click", resetGame);
       }
 
       function drawCaliper() {
-        const beamX = FIXED_JAW_X - 42;
-        const beamY = 82;
-        const beamW = MAX_JAW_MM * PIXELS_PER_MM + 135;
-        const beamH = 44;
-        const jx = movableJawX();
+        const beamX = BEAM_ORIGIN_X - 24;
+        const beamW = MAX_SCALE_MM * PIXELS_PER_MM + 48;
+        const lx = jawX(state.leftJawMm);
+        const rx = jawX(state.rightJawMm);
+        const measured = currentMeasurementMm();
 
-        // Main horizontal ruler beam
-        const beamGrad = ctx.createLinearGradient(beamX, beamY, beamX, beamY + beamH);
+        // Main horizontal measurement scale beam
+        const beamGrad = ctx.createLinearGradient(beamX, BEAM_Y, beamX, BEAM_Y + BEAM_H);
         beamGrad.addColorStop(0, "#e2e8f0");
         beamGrad.addColorStop(0.5, "#cbd5e1");
         beamGrad.addColorStop(1, "#94a3b8");
@@ -548,98 +581,126 @@ resetBtn.addEventListener("click", resetGame);
         ctx.strokeStyle = "#475569";
         ctx.lineWidth = 2;
         ctx.beginPath();
-        ctx.roundRect(beamX, beamY, beamW, beamH, 5);
+        ctx.roundRect(beamX, BEAM_Y, beamW, BEAM_H, 6);
         ctx.fill();
         ctx.stroke();
 
-        // Ruler ticks (every 5 mm, labeled every 20 mm)
+        // Highlighted measurement span between the two jaws
+        ctx.fillStyle = "rgba(56, 189, 248, 0.25)";
+        ctx.fillRect(lx, BEAM_Y + 2, rx - lx, BEAM_H - 4);
+
+        // Ruler ticks (every 2 mm, medium every 10 mm, major labeled every 20 mm)
         ctx.fillStyle = "#0f172a";
         ctx.strokeStyle = "#0f172a";
         ctx.font = "11px monospace";
         ctx.textAlign = "center";
-        for (let mm = 0; mm <= MAX_JAW_MM; mm += 5) {
-          const tx = FIXED_JAW_X + mm * PIXELS_PER_MM;
+        for (let mm = 0; mm <= MAX_SCALE_MM; mm += 2) {
+          const tx = jawX(mm);
           const isMajor = mm % 20 === 0;
           const isMid = mm % 10 === 0;
-          const tickH = isMajor ? 16 : isMid ? 11 : 7;
-          ctx.lineWidth = isMajor ? 1.6 : 1;
+          const tickH = isMajor ? 16 : isMid ? 11 : 6;
+          ctx.lineWidth = isMajor ? 1.5 : 1;
           ctx.beginPath();
-          ctx.moveTo(tx, beamY + beamH);
-          ctx.lineTo(tx, beamY + beamH - tickH);
+          ctx.moveTo(tx, BEAM_Y + BEAM_H);
+          ctx.lineTo(tx, BEAM_Y + BEAM_H - tickH);
           ctx.stroke();
 
           if (isMajor) {
-            ctx.fillText(String(mm), tx, beamY + 20);
+            ctx.fillText(String(mm), tx, BEAM_Y + 19);
           }
         }
 
-        // Fixed left jaw
+        // Left adjustable jaw
+        const leftActive = state.activeJaw === "left";
         ctx.fillStyle = "#cbd5e1";
-        ctx.strokeStyle = "#334155";
-        ctx.lineWidth = 2;
+        ctx.strokeStyle = leftActive ? "#f59e0b" : "#334155";
+        ctx.lineWidth = leftActive ? 2.8 : 2;
         ctx.beginPath();
-        ctx.moveTo(FIXED_JAW_X, beamY + beamH);
-        ctx.lineTo(FIXED_JAW_X, 395);
-        ctx.lineTo(FIXED_JAW_X - 18, 365);
-        ctx.lineTo(FIXED_JAW_X - 36, 155);
-        ctx.lineTo(FIXED_JAW_X - 36, beamY + beamH);
+        ctx.moveTo(lx, BEAM_Y + BEAM_H);
+        ctx.lineTo(lx, 395);
+        ctx.lineTo(lx - 18, 365);
+        ctx.lineTo(lx - 36, 155);
+        ctx.lineTo(lx - 36, BEAM_Y + BEAM_H);
         ctx.closePath();
         ctx.fill();
         ctx.stroke();
 
-        // Movable right jaw
-        ctx.fillStyle = "#e2e8f0";
-        ctx.strokeStyle = state.dragging ? "#38bdf8" : "#334155";
-        ctx.lineWidth = state.dragging ? 2.5 : 2;
-        ctx.beginPath();
-        ctx.moveTo(jx, beamY + beamH);
-        ctx.lineTo(jx, 395);
-        ctx.lineTo(jx + 18, 365);
-        ctx.lineTo(jx + 36, 155);
-        ctx.lineTo(jx + 36, beamY + beamH);
-        ctx.closePath();
-        ctx.fill();
-        ctx.stroke();
-
-        // Slider housing & digital readout screen
-        const housingX = jx - 4;
-        const housingY = beamY - 12;
-        const housingW = 104;
-        const housingH = beamH + 24;
-
+        // Left jaw slider collar
         ctx.fillStyle = "#1e293b";
-        ctx.strokeStyle = state.dragging ? "#f59e0b" : "#64748b";
+        ctx.strokeStyle = leftActive ? "#f59e0b" : "#64748b";
         ctx.lineWidth = 2;
         ctx.beginPath();
-        ctx.roundRect(housingX, housingY, housingW, housingH, 8);
+        ctx.roundRect(lx - 34, BEAM_Y - 8, 38, BEAM_H + 16, 6);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = "#f59e0b";
+        ctx.beginPath();
+        ctx.roundRect(lx - 24, BEAM_Y - 14, 18, 6, 2);
+        ctx.fill();
+
+        // Right adjustable jaw
+        const rightActive = state.activeJaw === "right";
+        ctx.fillStyle = "#e2e8f0";
+        ctx.strokeStyle = rightActive ? "#38bdf8" : "#334155";
+        ctx.lineWidth = rightActive ? 2.8 : 2;
+        ctx.beginPath();
+        ctx.moveTo(rx, BEAM_Y + BEAM_H);
+        ctx.lineTo(rx, 395);
+        ctx.lineTo(rx + 18, 365);
+        ctx.lineTo(rx + 36, 155);
+        ctx.lineTo(rx + 36, BEAM_Y + BEAM_H);
+        ctx.closePath();
         ctx.fill();
         ctx.stroke();
 
-        // LCD readout
-        ctx.fillStyle = "#0b1220";
+        // Right jaw slider collar
+        ctx.fillStyle = "#1e293b";
+        ctx.strokeStyle = rightActive ? "#38bdf8" : "#64748b";
+        ctx.lineWidth = 2;
         ctx.beginPath();
-        ctx.roundRect(housingX + 8, housingY + 12, housingW - 16, 30, 4);
+        ctx.roundRect(rx - 4, BEAM_Y - 8, 38, BEAM_H + 16, 6);
         ctx.fill();
-        ctx.strokeStyle = "#334155";
-        ctx.lineWidth = 1;
+        ctx.stroke();
+        ctx.fillStyle = "#38bdf8";
+        ctx.beginPath();
+        ctx.roundRect(rx + 6, BEAM_Y - 14, 18, 6, 2);
+        ctx.fill();
+
+        // Centered live measurement display above the beam between both jaws
+        const midX = (lx + rx) / 2;
+        const readoutW = 132;
+        const readoutH = 34;
+        const readoutX = Math.max(20, Math.min(canvas.width - readoutW - 20, midX - readoutW / 2));
+        const readoutY = BEAM_Y - 52;
+
+        ctx.fillStyle = "#0b1220";
+        ctx.strokeStyle = "#38bdf8";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.roundRect(readoutX, readoutY, readoutW, readoutH, 7);
+        ctx.fill();
         ctx.stroke();
 
         ctx.fillStyle = "#38bdf8";
-        ctx.font = "bold 14px monospace";
-        ctx.textAlign = "right";
-        ctx.fillText(`${state.jawMm.toFixed(1)}`, housingX + housingW - 14, housingY + 32);
-
-        // Thumb wheel grip
-        ctx.fillStyle = "#f59e0b";
-        ctx.beginPath();
-        ctx.roundRect(housingX + 34, housingY + housingH - 12, 36, 8, 3);
-        ctx.fill();
-
-        // Label
-        ctx.fillStyle = "#94a3b8";
-        ctx.font = "11px sans-serif";
+        ctx.font = "bold 16px monospace";
         ctx.textAlign = "center";
-        ctx.fillText("DRAG JAW", housingX + housingW / 2, housingY - 8);
+        ctx.fillText(`${measured.toFixed(1)} mm`, readoutX + readoutW / 2, readoutY + 23);
+
+        // Dimension line connecting both jaw tips
+        ctx.strokeStyle = "rgba(56, 189, 248, 0.65)";
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(lx, 412);
+        ctx.lineTo(rx, 412);
+        ctx.moveTo(lx, 404);
+        ctx.lineTo(lx, 420);
+        ctx.moveTo(rx, 404);
+        ctx.lineTo(rx, 420);
+        ctx.stroke();
+
+        ctx.fillStyle = "#e2e8f0";
+        ctx.font = "bold 12px monospace";
+        ctx.fillText(`Δ ${measured.toFixed(1)} mm`, midX, 434);
       }
 
       function drawIdleMessage() {
